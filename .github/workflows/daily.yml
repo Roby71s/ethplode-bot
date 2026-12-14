@@ -1,6 +1,13 @@
 name: ETHplode Daily Crypto News
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "bot.py"
+      - "requirements.txt"
+      - ".github/workflows/daily.yml"
   schedule:
     - cron: "0 9 * * *"
     - cron: "0 19 * * *"
