@@ -262,7 +262,7 @@ def build_report(prices, news):
             f"{marker} {arrow} {change:+.2f}%"
         )
 
-    message += "<pre>" + escape("\n".join(rows)) + "</pre>"
+    message += "<pre>" + escape("\n\n".join(rows)) + "</pre>"
     message += "\n━━━━━━━━━━━━━━━━━━━━━━━━\n"
     message += "<b>📰 LATEST CRYPTO NEWS</b>\n\n"
 
