@@ -233,24 +233,38 @@ def send_news_photos(news):
     print(f"Published {sent} article image(s).")
 
 
-def build_report(prices, news):
-    message = "<b>ETHplode Daily Crypto Report</b>\n"
-    message += "━━━━━━━━━━━━━━━━━━\n\n"
-    message += "<b>TOP 20 CRYPTOCURRENCIES</b>\n\n"
+def format_price(value):
+    """Format prices without unnecessary decimal places."""
+    if value >= 1000:
+        return f"{value:,.2f}"
+    if value >= 1:
+        return f"{value:,.3f}".rstrip("0").rstrip(".")
+    if value >= 0.01:
+        return f"{value:.4f}".rstrip("0").rstrip(".")
+    return f"{value:.8f}".rstrip("0").rstrip(".")
 
-    for coin in prices:
+
+def build_report(prices, news):
+    message = "<b>🚀 ETHplode | DAILY MARKET REPORT</b>\n"
+    message += "━━━━━━━━━━━━━━━━━━━━━━━━\n"
+    message += "<b>📊 TOP 20 CRYPTOCURRENCIES</b>\n"
+    message += "<i>Ranked by market capitalization · USD</i>\n\n"
+
+    rows = []
+    for index, coin in enumerate(prices, start=1):
         change = coin.get("price_change_percentage_24h") or 0
-        symbol = escape(coin.get("symbol", "").upper())
-        name = escape(coin.get("name", "Unknown"))
+        symbol = (coin.get("symbol") or "").upper()[:7]
         price = coin.get("current_price") or 0
         marker = "🟢" if change >= 0 else "🔴"
-        message += (
-            f"{marker} <b>{name} ({symbol})</b>: "
-            f"${price:,.4f} ({change:+.2f}%)\n"
+        arrow = "▲" if change >= 0 else "▼"
+        rows.append(
+            f"{index:02d}  {symbol:<7}  {format_price(price):>13}  "
+            f"{marker} {arrow} {change:+.2f}%"
         )
 
-    message += "\n━━━━━━━━━━━━━━━━━━\n"
-    message += "<b>CRYPTO NEWS</b>\n\n"
+    message += "<pre>" + escape("\n".join(rows)) + "</pre>"
+    message += "\n━━━━━━━━━━━━━━━━━━━━━━━━\n"
+    message += "<b>📰 LATEST CRYPTO NEWS</b>\n\n"
 
     if news:
         for article in news:
@@ -261,7 +275,7 @@ def build_report(prices, news):
     else:
         message += "No new articles found.\n"
 
-    message += "\nETHplode | Market updates"
+    message += "\n<i>ETHplode | Crypto market updates</i>"
     return message
 
 
