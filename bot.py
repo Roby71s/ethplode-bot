@@ -2,7 +2,9 @@ import os
 import json
 import base64
 import hashlib
-from html import escape
+from html import escape, unescape
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlparse
 
 import feedparser
 import requests
@@ -18,6 +20,61 @@ RSS_FEEDS = [
     "https://cointelegraph.com/rss",
 ]
 GITHUB_API = "https://api.github.com"
+MAX_NEWS_IMAGES = 3
+
+
+class ImageParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.image_url = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() == "img" and not self.image_url:
+            attributes = dict(attrs)
+            self.image_url = attributes.get("src") or attributes.get("data-src")
+
+
+def find_article_image(item, article_url):
+    """Return a public image URL supplied by the RSS item, if available."""
+    candidates = []
+
+    for field in ("media_content", "media_thumbnail"):
+        for media in item.get(field, []) or []:
+            if isinstance(media, dict) and media.get("url"):
+                candidates.append(media["url"])
+
+    for enclosure in item.get("enclosures", []) or []:
+        if isinstance(enclosure, dict):
+            media_type = enclosure.get("type", "")
+            if media_type.startswith("image/") and enclosure.get("href"):
+                candidates.append(enclosure["href"])
+            elif media_type.startswith("image/") and enclosure.get("url"):
+                candidates.append(enclosure["url"])
+
+    image = item.get("image")
+    if isinstance(image, dict):
+        candidates.extend([image.get("href"), image.get("url")])
+
+    for field in ("summary", "description"):
+        html = item.get(field, "")
+        if html:
+            parser = ImageParser()
+            try:
+                parser.feed(html)
+                if parser.image_url:
+                    candidates.append(parser.image_url)
+            except Exception:
+                pass
+
+    for candidate in candidates:
+        if not candidate:
+            continue
+        image_url = urljoin(article_url, unescape(candidate.strip()))
+        parsed = urlparse(image_url)
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            return image_url
+
+    return None
 
 
 def get_prices():
@@ -106,9 +163,12 @@ def get_news(seen):
 
                 news_id = hashlib.sha256(link.encode("utf-8")).hexdigest()
                 if news_id not in seen and all(a["id"] != news_id for a in articles):
-                    articles.append(
-                        {"id": news_id, "title": title, "link": link}
-                    )
+                    articles.append({
+                        "id": news_id,
+                        "title": title,
+                        "link": link,
+                        "image": find_article_image(item, link),
+                    })
         except requests.RequestException as error:
             print(f"Could not read RSS feed {feed_url}: {error}")
 
@@ -136,6 +196,43 @@ def send_message(message):
         raise RuntimeError(f"Telegram API error: {result}")
 
 
+def send_news_photos(news):
+    """Send up to three article photos as separate Telegram posts."""
+    sent = 0
+    for article in news:
+        image_url = article.get("image")
+        if not image_url or sent >= MAX_NEWS_IMAGES:
+            continue
+
+        safe_link = escape(article["link"], quote=True)
+        safe_title = escape(article["title"])
+        caption = f'📰 <a href="{safe_link}">{safe_title}</a>'
+
+        try:
+            url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendPhoto"
+            response = requests.post(
+                url,
+                data={
+                    "chat_id": TELEGRAM_CHANNEL,
+                    "photo": image_url,
+                    "caption": caption[:1024],
+                    "parse_mode": "HTML",
+                },
+                timeout=45,
+            )
+            response.raise_for_status()
+            result = response.json()
+            if result.get("ok"):
+                sent += 1
+                print(f"Article image published: {article['title']}")
+            else:
+                print(f"Telegram could not publish image: {result}")
+        except requests.RequestException as error:
+            print(f"Could not publish article image: {error}")
+
+    print(f"Published {sent} article image(s).")
+
+
 def build_report(prices, news):
     message = "<b>ETHplode Daily Crypto Report</b>\n"
     message += "━━━━━━━━━━━━━━━━━━\n\n"
@@ -159,7 +256,8 @@ def build_report(prices, news):
         for article in news:
             safe_link = escape(article["link"], quote=True)
             safe_title = escape(article["title"])
-            message += f'• <a href="{safe_link}">{safe_title}</a>\n\n'
+            photo_note = " 📷" if article.get("image") else ""
+            message += f'• <a href="{safe_link}">{safe_title}</a>{photo_note}\n\n'
     else:
         message += "No new articles found.\n"
 
@@ -183,6 +281,7 @@ def main():
     print("ETHplode report successfully published.")
 
     if news:
+        send_news_photos(news)
         updated = seen + [article["id"] for article in news]
         save_seen_news(updated, sha)
 
