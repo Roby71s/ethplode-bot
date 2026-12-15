@@ -24,6 +24,12 @@ RSS_FEEDS = [
     ("The Block", "https://www.theblock.co/rss.xml"),
     ("Bitcoin Magazine", "https://bitcoinmagazine.com/feed"),
     ("CryptoSlate", "https://cryptoslate.com/feed/"),
+    ("The Defiant", "https://thedefiant.io/feed"),
+    ("Unchained", "https://unchainedcrypto.com/feed"),
+    ("NewsBTC", "https://www.newsbtc.com/feed/"),
+    ("CryptoPotato", "https://cryptopotato.com/feed/"),
+    ("Bitcoin.com News", "https://news.bitcoin.com/feed/"),
+    ("Ethereum Foundation", "https://blog.ethereum.org/feed.xml"),
 ]
 GITHUB_API = "https://api.github.com"
 MAX_NEWS_IMAGES = 3
@@ -220,7 +226,7 @@ def get_news(seen):
         article["sort_time"] = calendar.timegm(published) if published else 0
 
     articles.sort(key=lambda article: article["sort_time"], reverse=True)
-    return articles[:8]
+    return articles[:10]
 
 
 def send_message(message):
