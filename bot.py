@@ -140,6 +140,29 @@ def save_seen_news(links, sha):
     response = requests.put(
         url, headers=github_headers(), json=payload, timeout=20
     )
+
+    # If two workflow runs update the history at nearly the same time,
+    # reload the latest version and retry once with the newest SHA.
+    if response.status_code == 409:
+        latest_response = requests.get(
+            url, headers=github_headers(), timeout=20
+        )
+        latest_response.raise_for_status()
+        latest_file = latest_response.json()
+        latest_content = base64.b64decode(
+            latest_file["content"]
+        ).decode("utf-8")
+        latest_links = json.loads(latest_content)
+        merged_links = list(dict.fromkeys(latest_links + links))[-200:]
+        retry_content = base64.b64encode(
+            json.dumps(merged_links).encode("utf-8")
+        ).decode("ascii")
+        payload["content"] = retry_content
+        payload["sha"] = latest_file["sha"]
+        response = requests.put(
+            url, headers=github_headers(), json=payload, timeout=20
+        )
+
     response.raise_for_status()
 
 
