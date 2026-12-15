@@ -2,12 +2,14 @@ import os
 import json
 import base64
 import hashlib
+import io
 from html import escape, unescape
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
 import feedparser
 import requests
+from PIL import Image, ImageDraw, ImageFont
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
 TELEGRAM_CHANNEL = "@ETHplode"
@@ -244,38 +246,115 @@ def format_price(value):
     return f"{value:.8f}".rstrip("0").rstrip(".")
 
 
-def build_report(prices, news):
-    message = "<b>🚀 ETHplode | DAILY MARKET REPORT</b>\n"
-    message += "━━━━━━━━━━━━━━━━━━━━━━━━\n"
-    message += "<b>📊 TOP 20 CRYPTOCURRENCIES</b>\n"
-    message += "<i>Ranked by market capitalization · USD</i>\n\n"
+def load_font(size, bold=False):
+    """Load a readable font, with a safe fallback."""
+    paths = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold
+        else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]
+    for path in paths:
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            pass
+    return ImageFont.load_default()
 
-    rows = []
-    for index, coin in enumerate(prices, start=1):
-        change = coin.get("price_change_percentage_24h") or 0
+
+def send_market_card(prices):
+    """Publish one clean market-card image with the official CoinGecko logos."""
+    row_height = 62
+    width = 1200
+    height = 190 + row_height * len(prices) + 35
+    image = Image.new("RGB", (width, height), "#101827")
+    draw = ImageDraw.Draw(image)
+
+    title_font = load_font(42, bold=True)
+    subtitle_font = load_font(22)
+    name_font = load_font(25, bold=True)
+    small_font = load_font(18)
+    price_font = load_font(23, bold=True)
+    change_font = load_font(22, bold=True)
+
+    draw.text((42, 28), "ETHplode | CRYPTO MARKET", font=title_font, fill="#FFFFFF")
+    draw.text((44, 88), "TOP 20 BY MARKET CAP  ·  PRICES IN USD", font=subtitle_font, fill="#AAB8CC")
+    draw.text((44, 145), "COIN", font=small_font, fill="#8292A8")
+    draw.text((690, 145), "PRICE", font=small_font, fill="#8292A8")
+    draw.text((1000, 145), "24H", font=small_font, fill="#8292A8")
+
+    for index, coin in enumerate(prices):
+        y = 178 + index * row_height
+        draw.rounded_rectangle((30, y, width - 30, y + 54), radius=12, fill="#1B283B")
+        logo_x, logo_y = 48, y + 10
+        logo_ok = False
+        logo_url = coin.get("image")
+
+        if logo_url:
+            try:
+                response = requests.get(logo_url, timeout=12)
+                response.raise_for_status()
+                logo = Image.open(io.BytesIO(response.content)).convert("RGBA")
+                logo.thumbnail((34, 34))
+                image.paste(logo, (logo_x, logo_y), logo)
+                logo_ok = True
+            except Exception as error:
+                print(f"Could not load logo for {coin.get('symbol', 'coin')}: {error}")
+
         symbol = (coin.get("symbol") or "").upper()[:7]
-        price = coin.get("current_price") or 0
-        marker = "🟢" if change >= 0 else "🔴"
-        arrow = "▲" if change >= 0 else "▼"
-        rows.append(
-            f"{index:02d}  {symbol:<7}  {format_price(price):>13}  "
-            f"{marker} {arrow} {change:+.2f}%"
-        )
+        name = coin.get("name") or symbol or "Coin"
+        if not logo_ok:
+            draw.ellipse((logo_x, logo_y, logo_x + 34, logo_y + 34), fill="#52627A")
+            draw.text((logo_x + 10, logo_y + 7), (symbol[:1] or "?"), font=small_font, fill="#FFFFFF")
 
-    message += "<pre>" + escape("\n\n".join(rows)) + "</pre>"
-    message += "\n━━━━━━━━━━━━━━━━━━━━━━━━\n"
-    message += "<b>📰 LATEST CRYPTO NEWS</b>\n\n"
+        draw.text((98, y + 5), name[:27], font=name_font, fill="#FFFFFF")
+        draw.text((100, y + 32), symbol, font=small_font, fill="#AAB8CC")
+        draw.text((690, y + 13), "$" + format_price(coin.get("current_price") or 0),
+                  font=price_font, fill="#FFFFFF")
+
+        change = coin.get("price_change_percentage_24h") or 0
+        change_color = "#35D07F" if change >= 0 else "#FF6B78"
+        change_text = f"{change:+.2f}%"
+        draw.text((1000, y + 13), change_text, font=change_font, fill=change_color)
+
+    footer_y = 190 + row_height * len(prices)
+    draw.text((44, footer_y), "Market data and coin logos: CoinGecko", font=small_font, fill="#8292A8")
+
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG", optimize=True)
+    buffer.seek(0)
+
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendPhoto"
+    response = requests.post(
+        url,
+        data={
+            "chat_id": TELEGRAM_CHANNEL,
+            "caption": "📊 <b>ETHplode — Crypto market snapshot</b>",
+            "parse_mode": "HTML",
+        },
+        files={"photo": ("ethplode-market.png", buffer, "image/png")},
+        timeout=60,
+    )
+    response.raise_for_status()
+    result = response.json()
+    if not result.get("ok"):
+        raise RuntimeError(f"Telegram market card error: {result}")
+    print("ETHplode market card with coin logos successfully published.")
+
+
+def build_report(prices, news):
+    message = "<b>🚀 ETHplode | DAILY CRYPTO NEWS</b>\\n"
+    message += "━━━━━━━━━━━━━━━━━━━━━━━━\\n"
+    message += "<b>📰 LATEST CRYPTO NEWS</b>\\n\\n"
 
     if news:
         for article in news:
             safe_link = escape(article["link"], quote=True)
             safe_title = escape(article["title"])
             photo_note = " 📷" if article.get("image") else ""
-            message += f'• <a href="{safe_link}">{safe_title}</a>{photo_note}\n\n'
+            message += f'• <a href="{safe_link}">{safe_title}</a>{photo_note}\\n\\n'
     else:
-        message += "No new articles found.\n"
+        message += "No new articles found.\\n"
 
-    message += "\n<i>ETHplode | Crypto market updates</i>"
+    message += "\\n<i>ETHplode | Crypto market updates</i>"
     return message
 
 
@@ -290,6 +369,7 @@ def main():
     seen, sha = get_seen_news()
     news = get_news(set(seen))
 
+    send_market_card(prices)
     report = build_report(prices, news)
     send_message(report)
     print("ETHplode report successfully published.")
