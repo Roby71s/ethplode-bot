@@ -18,8 +18,12 @@ GITHUB_REPOSITORY = os.getenv("GITHUB_REPOSITORY")
 
 COINGECKO_URL = "https://api.coingecko.com/api/v3/coins/markets"
 RSS_FEEDS = [
-    "https://www.coindesk.com/arc/outboundfeeds/rss/",
-    "https://cointelegraph.com/rss",
+    ("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"),
+    ("Cointelegraph", "https://cointelegraph.com/rss"),
+    ("Decrypt", "https://decrypt.co/feed"),
+    ("The Block", "https://www.theblock.co/rss.xml"),
+    ("Bitcoin Magazine", "https://bitcoinmagazine.com/feed"),
+    ("CryptoSlate", "https://cryptoslate.com/feed/"),
 ]
 GITHUB_API = "https://api.github.com"
 MAX_NEWS_IMAGES = 3
@@ -168,8 +172,9 @@ def save_seen_news(links, sha):
 
 def get_news(seen):
     articles = []
+    collected_ids = set()
 
-    for feed_url in RSS_FEEDS:
+    for source_name, feed_url in RSS_FEEDS:
         try:
             response = requests.get(
                 feed_url,
@@ -178,8 +183,9 @@ def get_news(seen):
             )
             response.raise_for_status()
             feed = feedparser.parse(response.content)
+            source_count = 0
 
-            for item in feed.entries[:15]:
+            for item in feed.entries[:20]:
                 link = item.get("link", "").strip()
                 title = item.get("title", "").strip()
 
@@ -187,17 +193,34 @@ def get_news(seen):
                     continue
 
                 news_id = hashlib.sha256(link.encode("utf-8")).hexdigest()
-                if news_id not in seen and all(a["id"] != news_id for a in articles):
-                    articles.append({
-                        "id": news_id,
-                        "title": title,
-                        "link": link,
-                        "image": find_article_image(item, link),
-                    })
-        except requests.RequestException as error:
-            print(f"Could not read RSS feed {feed_url}: {error}")
+                if news_id in seen or news_id in collected_ids:
+                    continue
 
-    return articles[:5]
+                collected_ids.add(news_id)
+                articles.append({
+                    "id": news_id,
+                    "title": title,
+                    "link": link,
+                    "source": source_name,
+                    "published": getattr(item, "published_parsed", None),
+                    "image": find_article_image(item, link),
+                })
+                source_count += 1
+
+            print(f"{source_name}: {source_count} new article(s) found.")
+        except requests.RequestException as error:
+            print(f"Could not read RSS feed {source_name} ({feed_url}): {error}")
+        except Exception as error:
+            print(f"Could not process RSS feed {source_name}: {error}")
+
+    # Mix sources by publication time so the first feed cannot dominate the list.
+    import calendar
+    for article in articles:
+        published = article.get("published")
+        article["sort_time"] = calendar.timegm(published) if published else 0
+
+    articles.sort(key=lambda article: article["sort_time"], reverse=True)
+    return articles[:8]
 
 
 def send_message(message):
@@ -231,7 +254,8 @@ def send_news_photos(news):
 
         safe_link = escape(article["link"], quote=True)
         safe_title = escape(article["title"])
-        caption = f'📰 <a href="{safe_link}">{safe_title}</a>'
+        source = escape(article.get("source", "Crypto News"))
+        caption = f'📰 <b>{source}</b>\\n<a href="{safe_link}">{safe_title}</a>'
 
         try:
             url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendPhoto"
@@ -372,8 +396,9 @@ def build_report(prices, news):
         for article in news:
             safe_link = escape(article["link"], quote=True)
             safe_title = escape(article["title"])
+            source = escape(article.get("source", "Crypto News"))
             photo_note = " 📷" if article.get("image") else ""
-            message += f'• <a href="{safe_link}">{safe_title}</a>{photo_note}\\n\\n'
+            message += f'• <b>{source}</b> — <a href="{safe_link}">{safe_title}</a>{photo_note}\\n\\n'
     else:
         message += "No new articles found.\\n"
 
