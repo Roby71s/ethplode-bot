@@ -9,8 +9,8 @@ on:
       - "requirements.txt"
       - ".github/workflows/daily.yml"
   schedule:
-    - cron: "0 9 * * *"
-    - cron: "0 19 * * *"
+    - cron: "17 9 * * *"
+    - cron: "17 19 * * *"
   workflow_dispatch:
 
 permissions:
