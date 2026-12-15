@@ -355,18 +355,19 @@ def load_font(size, bold=False):
 
 def send_market_card(prices):
     """Publish one clean market-card image with the official CoinGecko logos."""
-    row_height = 62
+    # Larger type and taller rows make the card easier to read on phones.
+    row_height = 70
     width = 1200
     height = 190 + row_height * len(prices) + 35
     image = Image.new("RGB", (width, height), "#101827")
     draw = ImageDraw.Draw(image)
 
-    title_font = load_font(42, bold=True)
-    subtitle_font = load_font(22)
-    name_font = load_font(25, bold=True)
-    small_font = load_font(18)
-    price_font = load_font(23, bold=True)
-    change_font = load_font(22, bold=True)
+    title_font = load_font(44, bold=True)
+    subtitle_font = load_font(24)
+    name_font = load_font(29, bold=True)
+    small_font = load_font(20)
+    price_font = load_font(27, bold=True)
+    change_font = load_font(25, bold=True)
 
     draw.text((42, 28), "ETHplode | CRYPTO MARKET", font=title_font, fill="#FFFFFF")
     draw.text((44, 88), "TOP 20 BY MARKET CAP  ·  PRICES IN USD", font=subtitle_font, fill="#AAB8CC")
@@ -376,8 +377,8 @@ def send_market_card(prices):
 
     for index, coin in enumerate(prices):
         y = 178 + index * row_height
-        draw.rounded_rectangle((30, y, width - 30, y + 54), radius=12, fill="#1B283B")
-        logo_x, logo_y = 48, y + 10
+        draw.rounded_rectangle((30, y, width - 30, y + 62), radius=12, fill="#1B283B")
+        logo_x, logo_y = 48, y + 12
         logo_ok = False
         logo_url = coin.get("image")
 
@@ -386,7 +387,7 @@ def send_market_card(prices):
                 response = requests.get(logo_url, timeout=12)
                 response.raise_for_status()
                 logo = Image.open(io.BytesIO(response.content)).convert("RGBA")
-                logo.thumbnail((34, 34))
+                logo.thumbnail((38, 38))
                 image.paste(logo, (logo_x, logo_y), logo)
                 logo_ok = True
             except Exception as error:
@@ -395,18 +396,18 @@ def send_market_card(prices):
         symbol = (coin.get("symbol") or "").upper()[:7]
         name = coin.get("name") or symbol or "Coin"
         if not logo_ok:
-            draw.ellipse((logo_x, logo_y, logo_x + 34, logo_y + 34), fill="#52627A")
-            draw.text((logo_x + 10, logo_y + 7), (symbol[:1] or "?"), font=small_font, fill="#FFFFFF")
+            draw.ellipse((logo_x, logo_y, logo_x + 38, logo_y + 38), fill="#52627A")
+            draw.text((logo_x + 11, logo_y + 9), (symbol[:1] or "?"), font=small_font, fill="#FFFFFF")
 
-        draw.text((98, y + 5), name[:27], font=name_font, fill="#FFFFFF")
-        draw.text((100, y + 32), symbol, font=small_font, fill="#AAB8CC")
-        draw.text((690, y + 13), "$" + format_price(coin.get("current_price") or 0),
+        draw.text((100, y + 4), name[:27], font=name_font, fill="#FFFFFF")
+        draw.text((102, y + 37), symbol, font=small_font, fill="#AAB8CC")
+        draw.text((690, y + 16), "$" + format_price(coin.get("current_price") or 0),
                   font=price_font, fill="#FFFFFF")
 
         change = coin.get("price_change_percentage_24h") or 0
         change_color = "#35D07F" if change >= 0 else "#FF6B78"
         change_text = f"{change:+.2f}%"
-        draw.text((1000, y + 13), change_text, font=change_font, fill=change_color)
+        draw.text((1000, y + 16), change_text, font=change_font, fill=change_color)
 
     footer_y = 190 + row_height * len(prices)
     draw.text((44, footer_y), "Market data and coin logos: CoinGecko", font=small_font, fill="#8292A8")
