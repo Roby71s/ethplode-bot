@@ -16,6 +16,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ethplode-daily
+  cancel-in-progress: false
+
 jobs:
   run-bot:
     runs-on: ubuntu-latest
