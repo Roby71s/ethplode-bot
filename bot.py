@@ -106,6 +106,60 @@ def get_prices():
     return response.json()
 
 
+def get_market_overview():
+    """Fetch global crypto market statistics; keep the report running if unavailable."""
+    try:
+        response = requests.get("https://api.coingecko.com/api/v3/global", timeout=20)
+        response.raise_for_status()
+        data = response.json().get("data", {})
+        return {
+            "market_cap": (data.get("total_market_cap") or {}).get("usd"),
+            "volume": (data.get("total_volume") or {}).get("usd"),
+            "change_24h": data.get("market_cap_change_percentage_24h_usd"),
+            "btc_dominance": (data.get("market_cap_percentage") or {}).get("btc"),
+            "eth_dominance": (data.get("market_cap_percentage") or {}).get("eth"),
+        }
+    except Exception as error:
+        print(f"Global market overview unavailable: {error}")
+        return None
+
+
+def format_compact_usd(value):
+    """Format large market values in a compact, readable USD format."""
+    if value is None:
+        return "N/A"
+    value = float(value)
+    for threshold, suffix in ((1_000_000_000_000, "T"), (1_000_000_000, "B"), (1_000_000, "M")):
+        if abs(value) >= threshold:
+            return f"${value / threshold:,.2f}{suffix}"
+    return f"${value:,.0f}"
+
+
+def score_news(article):
+    """Rank headlines using editorial signals, not price predictions."""
+    title = article.get("title", "").lower()
+    score = 0
+    high_impact = (
+        "breaking", "hack", "hacked", "exploit", "security breach", "lawsuit",
+        "sec", "etf", "approval", "approved", "rejected", "ban", "banned",
+        "regulation", "court",
+    )
+    market_moving = (
+        "bitcoin", "ethereum", "fed", "rate", "institution", "blackrock",
+        "coinbase", "binance", "stablecoin", "solana", "market",
+    )
+    if any(term in title for term in high_impact):
+        score += 5
+    if any(term in title for term in market_moving):
+        score += 2
+    if classify_news(article) == "🚨 BREAKING NEWS":
+        score += 3
+    if article.get("source", "").lower() in ("the block", "coindesk", "cointelegraph", "decrypt"):
+        score += 1
+    score += min(article.get("sort_time", 0) / 10**12, 1)
+    return score
+
+
 def github_headers():
     return {
         "Authorization": f"Bearer {GITHUB_TOKEN}",
@@ -434,12 +488,37 @@ def send_market_card(prices):
     print("ETHplode market card with coin logos successfully published.")
 
 
-def build_report(prices, news):
+def build_report(prices, news, market_overview=None):
     message = "<b>🚀 ETHplode | CRYPTO NEWS</b>\\n"
     message += "━━━━━━━━━━━━━━━━━━━━━━━━\\n"
-    message += "<b>📰 TODAY'S HEADLINES</b>\\n\\n"
+
+    if market_overview:
+        change = market_overview.get("change_24h")
+        change_text = f"{change:+.2f}%" if isinstance(change, (int, float)) else "N/A"
+        change_emoji = "🟢" if isinstance(change, (int, float)) and change >= 0 else "🔴"
+        message += "<b>🌍 MARKET OVERVIEW</b>\\n"
+        message += f"Total Market Cap: <b>{format_compact_usd(market_overview.get('market_cap'))}</b>\\n"
+        message += f"24h Trading Volume: <b>{format_compact_usd(market_overview.get('volume'))}</b>\\n"
+        message += f"Market Cap 24h: <b>{change_emoji} {change_text}</b>\\n"
+        btc = market_overview.get("btc_dominance")
+        eth = market_overview.get("eth_dominance")
+        if isinstance(btc, (int, float)) and isinstance(eth, (int, float)):
+            message += f"BTC Dominance: <b>{btc:.1f}%</b> | ETH: <b>{eth:.1f}%</b>\\n"
+        message += "━━━━━━━━━━━━━━━━━━━━━━━━\\n"
 
     if news:
+        ranked = sorted(news, key=score_news, reverse=True)
+        top_stories = ranked[:3]
+        top_ids = {article["id"] for article in top_stories}
+        message += "<b>⭐ TOP 3 CRYPTO STORIES</b>\\n"
+        for index, article in enumerate(top_stories, 1):
+            safe_link = escape(article["link"], quote=True)
+            safe_title = escape(article["title"])
+            source = escape(article.get("source", "Crypto News"))
+            message += f'{index}. <b>{source}</b> — <a href="{safe_link}">{safe_title}</a>\\n'
+        message += "\\n<b>📰 LATEST HEADLINES</b>\\n\\n"
+
+        remaining = [article for article in news if article["id"] not in top_ids]
         sections = {}
         section_order = [
             "🚨 BREAKING NEWS",
@@ -449,16 +528,13 @@ def build_report(prices, news):
             "🪙 ALTCOIN",
             "🌐 MARKET & REGULATION",
         ]
-
-        for article in news:
-            category = classify_news(article)
-            sections.setdefault(category, []).append(article)
+        for article in remaining:
+            sections.setdefault(classify_news(article), []).append(article)
 
         for category in section_order:
             articles = sections.get(category, [])
             if not articles:
                 continue
-
             message += f"<b>{category}</b>\\n"
             for article in articles:
                 safe_link = escape(article["link"], quote=True)
@@ -468,9 +544,12 @@ def build_report(prices, news):
                 message += f'• <b>{source}</b> — <a href="{safe_link}">{safe_title}</a>{photo_note}\\n'
             message += "\\n"
     else:
-        message += "No new articles found.\\n"
+        message += "<b>⭐ TOP 3 CRYPTO STORIES</b>\\nNo new articles found.\\n"
 
     message += "<i>ETHplode | Crypto market updates</i>"
+    if len(message) > 4000:
+        print(f"Report is {len(message)} characters; trimming to fit Telegram limits.")
+        message = message[:3900].rsplit("\\n", 1)[0] + "\\n<i>ETHplode | Crypto market updates</i>"
     return message
 
 
@@ -481,12 +560,15 @@ def main():
     print("Getting cryptocurrency prices...")
     prices = get_prices()
 
+    print("Checking global crypto market data...")
+    market_overview = get_market_overview()
+
     print("Checking crypto news...")
     seen, sha = get_seen_news()
     news = get_news(set(seen))
 
     send_market_card(prices)
-    report = build_report(prices, news)
+    report = build_report(prices, news, market_overview)
     send_message(report)
     print("ETHplode report successfully published.")
 
