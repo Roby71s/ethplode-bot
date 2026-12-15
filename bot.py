@@ -229,6 +229,46 @@ def get_news(seen):
     return articles[:10]
 
 
+def classify_news(article):
+    """Assign each article to one clear editorial section."""
+    title = article.get("title", "").lower()
+    source = article.get("source", "").lower()
+
+    breaking_terms = (
+        "breaking", "just in", "hack", "hacked", "exploit", "security breach",
+        "lawsuit", "sues", "sec approves", "etf approved", "etf rejected",
+        "exchange outage", "重大"
+    )
+    bitcoin_terms = (
+        "bitcoin", "btc", "satoshi", "lightning network", "bitcoin halving"
+    )
+    ethereum_terms = (
+        "ethereum", "ether", " eth ", " eth,", " eth:", "vitalik",
+        "ethereum foundation", "layer 2", "rollup"
+    )
+    defi_terms = (
+        "defi", "decentralized finance", "uniswap", "aave", "makerdao",
+        "lido", "staking", "yield farming", "liquidity pool", "dex"
+    )
+    altcoin_terms = (
+        "solana", "sol ", "sol,", "xrp", "ripple", "cardano", "ada ",
+        "dogecoin", "doge", "bnb", "binance coin", "avalanche", "avax",
+        "chainlink", "link ", "polkadot", "dot ", "toncoin", "sui "
+    )
+
+    if any(term in title for term in breaking_terms):
+        return "🚨 BREAKING NEWS"
+    if "ethereum foundation" in source or any(term in title for term in ethereum_terms):
+        return "🔷 ETHEREUM"
+    if any(term in title for term in bitcoin_terms):
+        return "₿ BITCOIN"
+    if any(term in title for term in defi_terms):
+        return "🟣 DeFi"
+    if any(term in title for term in altcoin_terms):
+        return "🪙 ALTCOIN"
+    return "🌐 MARKET & REGULATION"
+
+
 def send_message(message):
     if not TELEGRAM_TOKEN:
         raise ValueError("TELEGRAM_TOKEN is missing.")
@@ -394,21 +434,42 @@ def send_market_card(prices):
 
 
 def build_report(prices, news):
-    message = "<b>🚀 ETHplode | DAILY CRYPTO NEWS</b>\\n"
+    message = "<b>🚀 ETHplode | CRYPTO NEWS</b>\\n"
     message += "━━━━━━━━━━━━━━━━━━━━━━━━\\n"
-    message += "<b>📰 LATEST CRYPTO NEWS</b>\\n\\n"
+    message += "<b>📰 TODAY'S HEADLINES</b>\\n\\n"
 
     if news:
+        sections = {}
+        section_order = [
+            "🚨 BREAKING NEWS",
+            "₿ BITCOIN",
+            "🔷 ETHEREUM",
+            "🟣 DeFi",
+            "🪙 ALTCOIN",
+            "🌐 MARKET & REGULATION",
+        ]
+
         for article in news:
-            safe_link = escape(article["link"], quote=True)
-            safe_title = escape(article["title"])
-            source = escape(article.get("source", "Crypto News"))
-            photo_note = " 📷" if article.get("image") else ""
-            message += f'• <b>{source}</b> — <a href="{safe_link}">{safe_title}</a>{photo_note}\\n\\n'
+            category = classify_news(article)
+            sections.setdefault(category, []).append(article)
+
+        for category in section_order:
+            articles = sections.get(category, [])
+            if not articles:
+                continue
+
+            message += f"<b>{category}</b>\\n"
+            for article in articles:
+                safe_link = escape(article["link"], quote=True)
+                safe_title = escape(article["title"])
+                source = escape(article.get("source", "Crypto News"))
+                photo_note = " 📷" if article.get("image") else ""
+                message += f'• <b>{source}</b> — <a href="{safe_link}">{safe_title}</a>{photo_note}\\n'
+            message += "\\n"
     else:
         message += "No new articles found.\\n"
 
-    message += "\\n<i>ETHplode | Crypto market updates</i>"
+    message += "<i>ETHplode | Crypto market updates</i>"
     return message
 
 
