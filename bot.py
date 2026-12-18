@@ -2,6 +2,7 @@ import os
 import json
 import base64
 import hashlib
+import time
 import io
 from html import escape, unescape
 from html.parser import HTMLParser
@@ -185,50 +186,87 @@ def get_seen_news():
 
 
 def save_seen_news(links, sha):
+    """Save published article IDs without failing an already-sent Telegram post."""
     if not GITHUB_TOKEN or not GITHUB_REPOSITORY:
         print("GitHub token or repository missing; news history was not saved.")
-        return
+        return False
 
     url = f"{GITHUB_API}/repos/{GITHUB_REPOSITORY}/contents/seen_news.json"
-    content = base64.b64encode(
-        json.dumps(links[-200:]).encode("utf-8")
-    ).decode("ascii")
+    headers = github_headers()
 
-    payload = {
-        "message": "Update published crypto news history",
-        "content": content,
-    }
-    if sha:
-        payload["sha"] = sha
+    # Reload the latest file before each write. This also recovers cleanly if
+    # GitHub accepted a previous PUT but returned a temporary 500 response.
+    for attempt in range(1, 5):
+        try:
+            latest_response = requests.get(url, headers=headers, timeout=20)
 
-    response = requests.put(
-        url, headers=github_headers(), json=payload, timeout=20
-    )
+            if latest_response.status_code == 404:
+                latest_links = []
+                latest_sha = None
+            else:
+                latest_response.raise_for_status()
+                latest_file = latest_response.json()
+                latest_content = base64.b64decode(
+                    latest_file["content"]
+                ).decode("utf-8")
+                latest_links = json.loads(latest_content)
+                latest_sha = latest_file["sha"]
 
-    # If two workflow runs update the history at nearly the same time,
-    # reload the latest version and retry once with the newest SHA.
-    if response.status_code == 409:
-        latest_response = requests.get(
-            url, headers=github_headers(), timeout=20
-        )
-        latest_response.raise_for_status()
-        latest_file = latest_response.json()
-        latest_content = base64.b64decode(
-            latest_file["content"]
-        ).decode("utf-8")
-        latest_links = json.loads(latest_content)
-        merged_links = list(dict.fromkeys(latest_links + links))[-200:]
-        retry_content = base64.b64encode(
-            json.dumps(merged_links).encode("utf-8")
-        ).decode("ascii")
-        payload["content"] = retry_content
-        payload["sha"] = latest_file["sha"]
-        response = requests.put(
-            url, headers=github_headers(), json=payload, timeout=20
-        )
+            merged_links = list(dict.fromkeys(latest_links + links))[-200:]
+            content = base64.b64encode(
+                json.dumps(merged_links).encode("utf-8")
+            ).decode("ascii")
 
-    response.raise_for_status()
+            payload = {
+                "message": "Update published crypto news history",
+                "content": content,
+            }
+            if latest_sha:
+                payload["sha"] = latest_sha
 
+            response = requests.put(
+                url, headers=headers, json=payload, timeout=20
+            )
+
+            # A concurrent workflow may have updated the file. Reload and retry.
+            if response.status_code == 409:
+                print(
+                    f"News history changed concurrently; retrying "
+                    f"(attempt {attempt}/4)."
+                )
+                if attempt < 4:
+                    time.sleep(2 * attempt)
+                    continue
+                print("News history was not saved after concurrent updates.")
+                return False
+
+            # GitHub occasionally returns transient server/rate-limit errors.
+            if response.status_code == 429 or response.status_code >= 500:
+                print(
+                    f"Temporary GitHub error {response.status_code} while "
+                    f"saving news history (attempt {attempt}/4)."
+                )
+                if attempt < 4:
+                    time.sleep(2 * attempt)
+                    continue
+                print("News history could not be saved after 4 attempts.")
+                return False
+
+            response.raise_for_status()
+            print("Published news history saved successfully.")
+            return True
+
+        except (requests.RequestException, ValueError, KeyError) as exc:
+            print(
+                f"Could not save news history (attempt {attempt}/4): "
+                f"{type(exc).__name__}: {exc}"
+            )
+            if attempt < 4:
+                time.sleep(2 * attempt)
+
+    # History persistence is secondary: Telegram publication already succeeded.
+    print("WARNING: Telegram posts were published, but news history was not saved.")
+    return False
 
 def get_news(seen):
     articles = []
